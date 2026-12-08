@@ -171,37 +171,18 @@ procedure(indCollect(n)
   )
 )
 
-; Count matching lines in the active session log.
-procedure(indSubmissionCount()
-  let((port line count marker)
-    count = 0
-    ; Split the phrase so pasting this code does not create a matching log line.
-    marker = strcat("emx job " "submitted")
-    port = infile(hiGetLogFileName())
-    unless(port
-      error("Cannot read the active CIW log.\n")
-    )
-    while(gets(line port)
-      when(rexMatchp(marker lowerCase(line))
-        count = count + 1
-      )
-    )
-    close(port)
-    count
-  )
+; Prepare this case, then give Virtuoso 3 seconds to generate its ports.
+procedure(indPrepareTimed(n lastCase)
+  indPrepare(n)
+  hiRegTimer(sprintf(nil "indSubmitTimed(%d %d)" n lastCase) 30)
 )
 
-; Check once per second. Stop on acknowledgement or timeout.
-procedure(indWaitForSubmission(n baseline remaining)
-  cond(
-    ((indSubmissionCount() > baseline)
-      printf("Case %d: submission acknowledged.\n" n))
-    ((remaining <= 0)
-      printf("Case %d: no acknowledgement seen. Check EMX status before retrying.\n" n))
-    (t
-      hiRegTimer(
-        sprintf(nil "indWaitForSubmission(%d %d %d)" n baseline remaining-1)
-        10
-      ))
+; Click Simulate, then wait 3 seconds before changing the layout again.
+procedure(indSubmitTimed(n lastCase)
+  indSubmit(n)
+  if(n < lastCase then
+    hiRegTimer(sprintf(nil "indPrepareTimed(%d %d)" n+1 lastCase) 30)
+  else
+    printf("Reached the final case (%d). Check EMX job status.\n" n)
   )
 )
