@@ -4,16 +4,25 @@
 ; Select the inductor instance and run indBind(). Use the PCell's string format for dimensions.
 ; Run indPrepare(1), then inspect the new ports.
 ; Run indSubmit(1) to launch the prepared sample. Repeat after its geometry export completes.
-; Run indCollect(n) after job n succeeds. Once all jobs succeed, run for(i 1 10 indCollect(i)).
-; Use a working copy. Each submission saves the parent layout with that sample's geometry.
+; Once case 1 is submitted, run indPrepareTimed(2 2) to test the timing.
+; Then run indPrepareTimed(3 256). Start only one timer chain at a time.
+; Once all jobs succeed, run for(i 1 256 indCollect(i)).
+; Use a working copy. Each preparation saves the parent layout.
 
-indSamples = '(
-  ("01" "6u"  "100.93u") ("02" "7u"  "100.93u")
-  ("03" "8u"  "100.93u") ("04" "9u"  "100.93u")
-  ("05" "10u" "100.93u") ("06" "6u"  "110u")
-  ("07" "7u"  "110u")    ("08" "8u"  "110u")
-  ("09" "9u"  "110u")    ("10" "10u" "110u")
+; Width varies fastest. Store dimensions as micron strings rounded to 0.01 um.
+indSamples = let((rows caseNum widthStr dinStr)
+  caseNum = 0
+  for(d 0 15
+    dinStr = sprintf(nil "%.2fu" (80.0 + 40.0 * d / 15.0))
+    for(w 0 15
+      widthStr = sprintf(nil "%.2fu" (6.0 + 4.0 * w / 15.0))
+      caseNum = caseNum + 1
+      rows = cons(list(sprintf(nil "grid90g%03d" caseNum) widthStr dinStr) rows)
+    )
+  )
+  reverse(rows)
 )
+
 ; Paths are relative to the CIW working directory. Use simple path names when editing these settings.
 indWork = "virtuosoRF_work/ML_surrogate/Inductor/layout"
 indDataset = "python_automation/dataset"
@@ -151,6 +160,24 @@ procedure(indSubmit(n)
   )
 )
 
+; Timer delays are in tenths of a second. Adjust independently if needed.
+indPortDelay = 30
+indSubmissionDelay = 30
+
+procedure(indPrepareTimed(n lastCase)
+  indRow(lastCase)
+  when(n > lastCase error("Start index exceeds end index.\n"))
+  indPrepare(n)
+  hiRegTimer(sprintf(nil "indSubmitTimed(%d %d)" n lastCase) indPortDelay)
+)
+
+procedure(indSubmitTimed(n lastCase)
+  indSubmit(n)
+  when(n < lastCase
+    hiRegTimer(sprintf(nil "indPrepareTimed(%d %d)" (n + 1) lastCase)
+      indSubmissionDelay))
+)
+
 ; Call after remote job n reports success. Its output file may appear while the solver is still writing.
 ; Stage a temporary copy, compare it byte for byte, then publish it with a hard link to protect existing archives.
 procedure(indCollect(n)
@@ -168,21 +195,5 @@ procedure(indCollect(n)
     unless(system(cmd) == 0 error("Archive failed: %s -> %s\n" src dst))
     printf("Verified %s\n" dst)
     dst
-  )
-)
-
-; Prepare this case, then give Virtuoso 3 seconds to generate its ports.
-procedure(indPrepareTimed(n lastCase)
-  indPrepare(n)
-  hiRegTimer(sprintf(nil "indSubmitTimed(%d %d)" n lastCase) 30)
-)
-
-; Click Simulate, then wait 3 seconds before changing the layout again.
-procedure(indSubmitTimed(n lastCase)
-  indSubmit(n)
-  if(n < lastCase then
-    hiRegTimer(sprintf(nil "indPrepareTimed(%d %d)" n+1 lastCase) 30)
-  else
-    printf("Reached the final case (%d). Check EMX job status.\n" n)
   )
 )
