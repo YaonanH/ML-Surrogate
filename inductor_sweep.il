@@ -94,3 +94,75 @@ procedure(indPlacePins(applyChanges)
       margin = span * (1.0 - indPinFraction) / 2.0
       y = base + indPinInset
       localBox = list(list(xCoord(lo) + margin y)
+                      list(xCoord(hi) - margin y + indPinHeight))
+      dest = dbTransformBBox(localBox indInst~>transform)
+      fig = indPinRect(indInst~>cellView cadr(pair))
+      plans = cons(list(fig dest) plans)
+      printf("%s <- %s: parent bbox %L\n" cadr(pair) car(pair) dest)
+    )
+    when(applyChanges
+      foreach(plan plans
+        fig = car(plan)
+        fig~>bBox = cadr(plan)))
+    t
+  )
+)
+
+procedure(indPrepare(n)
+  let((row name cv)
+    row = indRow(n)
+    name = indName(row)
+    unless(boundp('indInst) && dbIsId(indInst)
+      error("Select the inductor and run indBind().\n"))
+    cv = indInst~>cellView
+    unless(cv == geGetEditCellView() && boundp('vemAsst_0)
+      error("Activate the bound layout and its EM assistant.\n"))
+    when(member(name indRequested) || isDir(strcat(indWork "/" name)) ||
+         isFile(strcat(indDataset "/" name ".s2p"))
+      error("Model name already requested or present: %s\n" name))
+    indPrepared = nil
+    dbReplaceProp(indInst "width" "string" cadr(row))
+    dbReplaceProp(indInst "din" "string" caddr(row))
+    indPlacePins(t)
+    unless(dbSave(cv) error("Could not save layout.\n"))
+    ; These actions come from the CIW log. The target model must occupy row 0 in this assistant.
+    nrListItemRename(vemAsst_0->models 0 0 name)
+    ; The confirmation dialog can be modal. Return to the GUI to accept it.
+    indPrepared = list(n indInst)
+    vemAsst_0->generatePorts->value = t
+  )
+)
+
+; Call once the assistant shows the regenerated ports for the prepared sample.
+procedure(indSubmit(n)
+  let((name)
+    name = indName(indRow(n))
+    unless(indPrepared && car(indPrepared) == n && cadr(indPrepared) == indInst
+           && dbIsId(indInst) && geGetEditCellView() == indInst~>cellView
+      error("Prepare this sample first in the active layout.\n"))
+    indRequested = cons(name indRequested)
+    indPrepared = nil
+    printf("Requesting %s. Expected result: %s\n" name indSource(name))
+    vemAsst_0->simulateWithEMX->value = t
+  )
+)
+
+; Call after remote job n reports success. Its output file may appear while the solver is still writing.
+; Stage a temporary copy, compare it byte for byte, then publish it with a hard link to protect existing archives.
+procedure(indCollect(n)
+  let((name src dst cmd)
+    name = indName(indRow(n))
+    src = indSource(name)
+    dst = strcat(indDataset "/" name ".s2p")
+    cmd = sprintf(nil strcat(
+      "set -eu; mkdir -p '%s'; test -s '%s'; "
+      "if test -e '%s'; then cmp '%s' '%s'; exit; fi; "
+      "tmp=$(mktemp '%s/.inductor.XXXXXX'); "
+      "trap 'rm -f -- \"$tmp\"' EXIT; "
+      "cp '%s' \"$tmp\"; cmp '%s' \"$tmp\"; ln \"$tmp\" '%s'")
+      indDataset src dst src dst indDataset src src dst)
+    unless(system(cmd) == 0 error("Archive failed: %s -> %s\n" src dst))
+    printf("Verified %s\n" dst)
+    dst
+  )
+)
