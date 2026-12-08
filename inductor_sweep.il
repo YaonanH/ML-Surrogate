@@ -170,3 +170,38 @@ procedure(indCollect(n)
     dst
   )
 )
+
+; Count matching lines in the active session log.
+procedure(indSubmissionCount()
+  let((port line count marker)
+    count = 0
+    ; Split the phrase so pasting this code does not create a matching log line.
+    marker = strcat("emx job " "submitted")
+    port = infile(hiGetLogFileName())
+    unless(port
+      error("Cannot read the active CIW log.\n")
+    )
+    while(gets(line port)
+      when(rexMatchp(marker lowerCase(line))
+        count = count + 1
+      )
+    )
+    close(port)
+    count
+  )
+)
+
+; Check once per second. Stop on acknowledgement or timeout.
+procedure(indWaitForSubmission(n baseline remaining)
+  cond(
+    ((indSubmissionCount() > baseline)
+      printf("Case %d: submission acknowledged.\n" n))
+    ((remaining <= 0)
+      printf("Case %d: no acknowledgement seen. Check EMX status before retrying.\n" n))
+    (t
+      hiRegTimer(
+        sprintf(nil "indWaitForSubmission(%d %d %d)" n baseline remaining-1)
+        10
+      ))
+  )
+)
