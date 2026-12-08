@@ -2,7 +2,7 @@
 ; Place this file in python_automation/ under the CIW working directory. Open the parent layout and the EM Assistant.
 ; load("python_automation/inductor_sweep.il")
 ; Select the inductor instance and run indBind(). Use the PCell's string format for dimensions.
-; Run indPrepare(1), accept the displayed port replacement dialog, and inspect the new ports.
+; Run indPrepare(1), then inspect the new ports.
 ; Run indSubmit(1) to launch the prepared sample. Repeat after its geometry export completes.
 ; Run indCollect(n) after job n succeeds. Once all jobs succeed, run for(i 1 10 indCollect(i)).
 ; Use a working copy. Each submission saves the parent layout with that sample's geometry.
@@ -108,6 +108,19 @@ procedure(indPlacePins(applyChanges)
   )
 )
 
+; Replay only the recorded port-replacement action for this prepared sample.
+procedure(indConfirmPortReplacement(n)
+  when(indPrepared && car(indPrepared) == n
+    cond(
+      ((boundp('emSolverDeletePortConfirmationDialog) && emSolverDeletePortConfirmationDialog)
+        emSolverDeletePortConfirmationDialog->Yes->value = t)
+      ((boundp('emSolverDeletePortConfimationDialog) && emSolverDeletePortConfimationDialog)
+        emSolverDeletePortConfimationDialog->Yes->value = t)
+      (t printf("If Delete all ports appears, click Yes for sample %d.\n" n))
+    )
+  )
+)
+
 procedure(indPrepare(n)
   let((row name cv)
     row = indRow(n)
@@ -127,8 +140,9 @@ procedure(indPrepare(n)
     unless(dbSave(cv) error("Could not save layout.\n"))
     ; These actions come from the CIW log. The target model must occupy row 0 in this assistant.
     nrListItemRename(vemAsst_0->models 0 0 name)
-    ; The confirmation dialog can be modal. Return to the GUI to accept it.
+    ; Queue Yes before Generate Ports so a modal dialog can process the callback.
     indPrepared = list(n indInst)
+    hiRegTimer(sprintf(nil "indConfirmPortReplacement(%d)" n) 1)
     vemAsst_0->generatePorts->value = t
   )
 )
