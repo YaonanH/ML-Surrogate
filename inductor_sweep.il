@@ -54,151 +54,43 @@ procedure(indBind()
 
 unless(boundp('indPrepared) indPrepared = nil)
 
-procedure(indPrepare(n)
-  let((row name cv)
-    row = indRow(n)
-    name = indName(row)
-    unless(boundp('indInst) && dbIsId(indInst)
-      error("Select the inductor and run indBind().\n"))
-    cv = indInst~>cellView
-    unless(cv == geGetEditCellView() && boundp('vemAsst_0)
-      error("Activate the bound layout and its EM assistant.\n"))
-    when(member(name indRequested) || isDir(strcat(indWork "/" name)) ||
-         isFile(strcat(indDataset "/" name ".s2p"))
-      error("Model name already requested or present: %s\n" name))
-    dbReplaceProp(indInst "width" "string" cadr(row))
-    dbReplaceProp(indInst "din" "string" caddr(row))
-    unless(dbSave(cv) error("Could not save layout.\n"))
-    ; These actions come from the CIW log. The target model must occupy row 0 in this assistant.
-    nrListItemRename(vemAsst_0->models 0 0 name)
-    ; The confirmation dialog can be modal. Return to the GUI to accept it.
-    indPrepared = list(n indInst)
-    vemAsst_0->generatePorts->value = t
+; Pin dimensions in layout units (um). Use the central 60% of each terminal.
+indPinFraction = 0.60
+indPinInset = 0.8
+indPinHeight = 0.5
+
+procedure(indPinRect(cv termName)
+  let((hits)
+    hits = setof(f cv~>shapes
+      f~>objType == "rect" && f~>lpp == list("QB" "pin") &&
+      f~>pin~>term~>name == termName)
+    unless(length(hits) == 1
+      error("Expected one QB/pin rectangle for %s in %s.\n" termName cv~>cellName))
+    car(hits)
   )
 )
 
-; Call once the assistant shows the regenerated ports for the prepared sample.
-procedure(indSubmit(n)
-  let((name)
-    name = indName(indRow(n))
-    unless(indPrepared && car(indPrepared) == n && cadr(indPrepared) == indInst
-           && dbIsId(indInst) && geGetEditCellView() == indInst~>cellView
-      error("Prepare this sample first in the active layout.\n"))
-    indRequested = cons(name indRequested)
-    indPrepared = nil
-    printf("Requesting %s. Expected result: %s\n" name indSource(name))
-    vemAsst_0->simulateWithEMX->value = t
-  )
-)
-
-procedure(indInspectPortLayers()
-  let((sel inst master xf shapes localPts parentPts box)
-
-    sel = geGetSelSet()
-    unless(length(sel) == 1
-      error("Select exactly one inductor PCell instance.\n"))
-    inst = car(sel)
-    unless(inst~>objType == "inst"
-      error("The selected object must be an instance.\n"))
-
-    master = inst~>master
-    xf = inst~>transform
-
-    printf("\nInstance: %s   Master: %s/%s/%s\n"
-      inst~>name master~>libName master~>cellName master~>viewName)
-    printf("Instance transform: %L\n" xf)
-
-    foreach(lpp list(list("QB" "pin") list("OUTLINE" "rf"))
-      shapes = setof(fig master~>shapes fig~>lpp == lpp)
-      printf("\nLayer/purpose: %L   Shape count: %d\n"
-        lpp length(shapes))
-
-      foreach(fig shapes
-        box = fig~>bBox
-        printf("  type=%s  localBBox=%L  parentBBox=%L\n"
-          fig~>objType box dbTransformBBox(box xf))
-
-        ; Lines and paths expose ordered points. Polygons expose vertices.
-        ; For a rectangle, the bounding box already defines all four edges.
-        when(member(fig~>objType '("line" "path" "polygon"))
-          localPts = fig~>points
-          parentPts = foreach(mapcar pt localPts dbTransformPoint(pt xf))
-          printf("    localPoints  = %L\n" localPts)
-          printf("    parentPoints = %L\n" parentPts)
-        )
-
-        ; A shape on a pin-purpose layer may also be a formal terminal pin.
-        when(lpp == list("QB" "pin")
-          printf("    terminal = %L\n" fig~>pin~>term~>name)
-        )
-      )
-    )
-    t
-  )
-)
-
-procedure(indPortEdges(inst)
-  let((master xf outlines outlineY matches box lower upper
-       localA localB parentA parentB midpoint result)
-
-    master = inst~>master
-    xf = inst~>transform
-
-    outlines = setof(s master~>shapes
-      s~>objType == "rect" && s~>lpp == list("OUTLINE" "rf"))
-    unless(length(outlines) == 1
-      error("Expected one rectangular OUTLINE/rf shape.\n"))
-    outlineY = yCoord(lowerLeft(car(outlines)~>bBox))
-
-    foreach(name list("p1" "p2")
-      matches = setof(s master~>shapes
-        s~>objType == "rect" &&
-        s~>lpp == list("QB" "pin") &&
-        s~>pin~>term~>name == name)
-      unless(length(matches) == 1
-        error("Expected one QB/pin rectangle for %s.\n" name))
-
-      box = car(matches)~>bBox
-      lower = lowerLeft(box)
-      upper = upperRight(box)
-
-      ; This PCell puts both terminals on its local bottom boundary.
-      unless(abs(yCoord(lower) - outlineY) < 1e-6
-        error("%s no longer touches the local bottom outline.\n" name))
-
-      localA = list(xCoord(lower) outlineY)
-      localB = list(xCoord(upper) outlineY)
-      parentA = dbTransformPoint(localA xf)
-      parentB = dbTransformPoint(localB xf)
-      midpoint = list(
-        (xCoord(parentA) + xCoord(parentB)) / 2.0
-        (yCoord(parentA) + yCoord(parentB)) / 2.0
-      )
-
-      printf("%s  edge=%L -> %L  midpoint=%L\n"
-        name parentA parentB midpoint)
-      result = cons(list(name parentA parentB midpoint) result)
-    )
-    reverse(result)
-  )
-)
-
-; Call after remote job n reports success. Its output file may appear while the solver is still writing.
-; Stage a temporary copy, compare it byte for byte, then publish it with a hard link to protect existing archives.
-procedure(indCollect(n)
-  let((name src dst cmd)
-    name = indName(indRow(n))
-    src = indSource(name)
-    dst = strcat(indDataset "/" name ".s2p")
-    cmd = sprintf(nil strcat(
-      "set -eu; mkdir -p '%s'; test -s '%s'; "
-      "if test -e '%s'; then cmp '%s' '%s'; exit; fi; "
-      "tmp=$(mktemp '%s/.inductor.XXXXXX'); "
-      "trap 'rm -f -- \"$tmp\"' EXIT; "
-      "cp '%s' \"$tmp\"; cmp '%s' \"$tmp\"; ln \"$tmp\" '%s'")
-      indDataset src dst src dst indDataset src src dst)
-    unless(system(cmd) == 0 error("Archive failed: %s -> %s\n" src dst))
-    printf("Verified %s\n" dst)
-    dst
-  )
-)
+; Resolve both targets before editing. nil previews, t applies the same boxes.
+procedure(indPlacePins(applyChanges)
+  let((master outlines base plans box lo hi span margin y localBox dest fig)
+    unless(boundp('indInst) && dbIsId(indInst) &&
+           indInst~>cellView == geGetEditCellView()
+      error("Bind the inductor in the active layout first.\n"))
+    unless(indPinFraction > 0 && indPinFraction <= 1 &&
+           indPinInset > 0 && indPinHeight > 0
+      error("Check pin fraction, inset and height.\n"))
+    master = indInst~>master
+    outlines = setof(f master~>shapes
+      f~>objType == "rect" && f~>lpp == list("OUTLINE" "rf"))
+    unless(length(outlines) == 1 error("Expected one rectangular RF outline.\n"))
+    base = yCoord(lowerLeft(car(outlines)~>bBox))
+    foreach(pair '(("p1" "IN") ("p2" "OUT"))
+      box = indPinRect(master car(pair))~>bBox
+      lo = lowerLeft(box)
+      hi = upperRight(box)
+      unless(abs(yCoord(lo) - base) < 1e-6
+        error("Terminal %s has moved off the local bottom edge.\n" car(pair)))
+      span = xCoord(hi) - xCoord(lo)
+      margin = span * (1.0 - indPinFraction) / 2.0
+      y = base + indPinInset
+      localBox = list(list(xCoord(lo) + margin y)
