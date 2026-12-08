@@ -137,6 +137,52 @@ procedure(indInspectPortLayers()
   )
 )
 
+procedure(indPortEdges(inst)
+  let((master xf outlines outlineY matches box lower upper
+       localA localB parentA parentB midpoint result)
+
+    master = inst~>master
+    xf = inst~>transform
+
+    outlines = setof(s master~>shapes
+      s~>objType == "rect" && s~>lpp == list("OUTLINE" "rf"))
+    unless(length(outlines) == 1
+      error("Expected one rectangular OUTLINE/rf shape.\n"))
+    outlineY = yCoord(lowerLeft(car(outlines)~>bBox))
+
+    foreach(name list("p1" "p2")
+      matches = setof(s master~>shapes
+        s~>objType == "rect" &&
+        s~>lpp == list("QB" "pin") &&
+        s~>pin~>term~>name == name)
+      unless(length(matches) == 1
+        error("Expected one QB/pin rectangle for %s.\n" name))
+
+      box = car(matches)~>bBox
+      lower = lowerLeft(box)
+      upper = upperRight(box)
+
+      ; This PCell puts both terminals on its local bottom boundary.
+      unless(abs(yCoord(lower) - outlineY) < 1e-6
+        error("%s no longer touches the local bottom outline.\n" name))
+
+      localA = list(xCoord(lower) outlineY)
+      localB = list(xCoord(upper) outlineY)
+      parentA = dbTransformPoint(localA xf)
+      parentB = dbTransformPoint(localB xf)
+      midpoint = list(
+        (xCoord(parentA) + xCoord(parentB)) / 2.0
+        (yCoord(parentA) + yCoord(parentB)) / 2.0
+      )
+
+      printf("%s  edge=%L -> %L  midpoint=%L\n"
+        name parentA parentB midpoint)
+      result = cons(list(name parentA parentB midpoint) result)
+    )
+    reverse(result)
+  )
+)
+
 ; Call after remote job n reports success. Its output file may appear while the solver is still writing.
 ; Stage a temporary copy, compare it byte for byte, then publish it with a hard link to protect existing archives.
 procedure(indCollect(n)
