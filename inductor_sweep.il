@@ -209,3 +209,18 @@ procedure(indCollect(n)
     dst
   )
 )
+
+; Scan every case even when an individual collection raises an error.
+; Return failed case indices in ascending order, or nil if all succeeded.
+procedure(indCollectAll()
+  let((failed)
+    for(n 1 length(indSamples)
+      unless(errset(indCollect(n) t)
+        printf("Collection failed for case %d. Continuing.\n" n)
+        failed = cons(n failed)))
+    failed = reverse(failed)
+    printf("Collected or already archived: %d of %d. Invalid indices: %L\n"
+      (length(indSamples) - length(failed)) length(indSamples) failed)
+    failed
+  )
+)
