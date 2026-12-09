@@ -35,9 +35,14 @@ procedure(indRow(n)
   nth(n - 1 indSamples)
 )
 
-procedure(indName(row)
+procedure(indLegacyName(row)
   sprintf(nil "ind_%s_w%s_din%s" car(row) cadr(row)
     buildString(parseString(caddr(row) ".") "p"))
+)
+
+; Replace decimal points in both dimensions for model and file names.
+procedure(indName(row)
+  buildString(parseString(indLegacyName(row) ".") "p")
 )
 
 ; This path follows the model1 directory structure. Check the first renamed model's output path in its run log.
@@ -118,15 +123,18 @@ procedure(indPlacePins(applyChanges)
 )
 
 procedure(indPrepare(n)
-  let((row name cv)
+  let((row name oldName cv)
     row = indRow(n)
+    oldName = indLegacyName(row)
     name = indName(row)
     unless(boundp('indInst) && dbIsId(indInst)
       error("Select the inductor and run indBind().\n"))
     cv = indInst~>cellView
     unless(cv == geGetEditCellView() && boundp('vemAsst_0)
       error("Activate the bound layout and its EM assistant.\n"))
-    when(member(name indRequested) || isDir(strcat(indWork "/" name)) ||
+    when(member(oldName indRequested) || isDir(strcat(indWork "/" oldName)) ||
+         isFile(strcat(indDataset "/" oldName ".s2p")) ||
+         member(name indRequested) || isDir(strcat(indWork "/" name)) ||
          isFile(strcat(indDataset "/" name ".s2p"))
       error("Model name already requested or present: %s\n" name))
     indPrepared = nil
@@ -181,9 +189,13 @@ procedure(indSubmitTimed(n lastCase)
 ; Call after remote job n reports success. Its output file may appear while the solver is still writing.
 ; Stage a temporary copy, compare it byte for byte, then publish it with a hard link to protect existing archives.
 procedure(indCollect(n)
-  let((name src dst cmd)
+  let((name oldName src dst cmd)
     name = indName(indRow(n))
     src = indSource(name)
+    oldName = indLegacyName(indRow(n))
+    unless(isFile(src)
+      src = indSource(oldName)
+      unless(isFile(src) src = strcat(indDataset "/" oldName ".s2p")))
     dst = strcat(indDataset "/" name ".s2p")
     cmd = sprintf(nil strcat(
       "set -eu; mkdir -p '%s'; test -s '%s'; "
